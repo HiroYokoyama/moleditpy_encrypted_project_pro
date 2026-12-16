@@ -11,7 +11,7 @@ All encryption and decryption runs locally.
 
 ## Install
 
-Use Python 3.10–3.14 with MoleditPy 5 and PySide6. In that Python environment:
+Use Python 3.10 or later with MoleditPy 5 and PySide6. In that Python environment:
 
 ```sh
 python -m pip install "cryptography>=46,<52"
