@@ -67,6 +67,27 @@ def test_pin_failure_never_retries(device):
     device.calculate_secret.assert_not_called()
 
 
+@pytest.mark.parametrize("left, expected", [(2, "Tries left: 2"), (0, "blocked")])
+def test_wrong_pin_is_named_with_the_tries_left(device, left, expected):
+    from yubikit.core import InvalidPinError
+
+    blob = crypto.encrypt(b"project", [hardware.YubiKeyRecipient()])
+    device.verify_pin.side_effect = InvalidPinError(left)
+    with pytest.raises(crypto.UserError, match=expected):
+        crypto.decrypt(blob, {0: hardware.YubiKeyCredential("wrong")})
+    device.verify_pin.assert_called_once()
+
+
+def test_key_without_serial_is_refused_when_saving(device, monkeypatch):
+    @contextmanager
+    def connect(serial):
+        yield device, None
+
+    monkeypatch.setattr(hardware, "connect", connect)
+    with pytest.raises(crypto.UserError, match="serial number"):
+        crypto.encrypt(b"project", [hardware.YubiKeyRecipient()])
+
+
 def test_wrong_key_rejected_before_pin(device):
     blob = crypto.encrypt(b"project", [hardware.YubiKeyRecipient()])
     replacement = rsa.generate_private_key(
