@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0 — 2026-12-24
+
+- A project opened from a `.pmeecp` file was saved as a plain `.pmeprj` by
+  Save, Save As and the questions about unsaved changes, with nothing but the
+  file type to show it. The plugin asks first now, and Cancel is the default.
+  It stops asking once a plain file has been written or the document is closed.
+
 ## 1.0.2 — 2026-12-23
 
 - A project that this MoleditPy cannot read is refused before the open document
