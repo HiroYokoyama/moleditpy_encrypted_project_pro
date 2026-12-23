@@ -34,11 +34,48 @@ class Cancelled(Exception):
     pass
 
 
-def password(parent, title, confirm=False, allow_empty=False):
+def check_project(data):
+    """Refuse what the host's own loader refuses, before anything is replaced."""
+    if not isinstance(data, dict) or data.get("format") != "PME Project":
+        raise crypto.UserError("The file does not contain a MoleditPy project.")
+    try:
+        from moleditpy.core.project_validation import validate_project_data
+    except ImportError:
+        return  # MoleditPy before 5.0.3 has no such check.
+    try:
+        validate_project_data(data)
+    except Exception as error:
+        raise crypto.UserError(
+            "This MoleditPy cannot read the structure in the project; the file may"
+            " come from a newer version. The current project has not been changed."
+        ) from error
+
+
+def unlock(blob, header, credentials):
+    """Decrypt; with Any, try a password or key file on every method of its kind."""
+    if header["policy"] == "all":
+        return crypto.decrypt(blob, credentials)
+    ((chosen, credential),) = credentials.items()
+    others = [
+        index
+        for index, record in enumerate(header["factors"])
+        if index != chosen
+        and record["kind"] == credential.kind
+        and credential.kind in {"password", "key-file"}
+    ]
+    for index in others:
+        try:
+            return crypto.decrypt(blob, {chosen: credential})
+        except InvalidTag:
+            chosen = index
+    return crypto.decrypt(blob, {chosen: credential})
+
+
+def password(parent, title, confirm=False, allow_empty=False, method=""):
     value, ok = QInputDialog.getText(
         parent,
         title,
-        "Password:"
+        f"Password{method}:"
         if not allow_empty
         else "Private-key passphrase (leave empty if unencrypted):",
         QLineEdit.EchoMode.Password,
@@ -187,6 +224,8 @@ class Task(QThread):
             result = self.operation()
         except InvalidTag:
             self.failed.emit("Incorrect credentials or a modified/damaged file.")
+        except crypto.UserError as error:
+            self.failed.emit(str(error))
         except Exception:
             # Credentials and arbitrary third-party exception text never enter logs/UI.
             self.failed.emit(
@@ -288,9 +327,19 @@ class Controller(QObject):
                     != QMessageBox.StandardButton.Yes
                 ):
                     return
-            raw = crypto.canonical(self.mw.state_manager.create_json_data())
+            data = self.mw.state_manager.create_json_data()
+            try:
+                raw = crypto.canonical(data)
+            except (TypeError, ValueError) as error:
+                raise crypto.UserError(
+                    "The project contains a value that cannot be stored, such as"
+                    " NaN or infinity. It probably comes from a plugin's data."
+                ) from error
             if len(raw) > crypto.MAX_PLAINTEXT:
-                raise ValueError("Project exceeds 64 MiB.")
+                raise crypto.UserError(
+                    f"The project is too large: {len(raw) / 1024**2:.1f} MiB."
+                    f" The limit is {crypto.MAX_PLAINTEXT // 1024**2} MiB."
+                )
             factors, policy = list(dialog.factors), dialog.policy.currentData()
 
             def operation():
@@ -305,6 +354,8 @@ class Controller(QObject):
                 ),
                 "Encrypting project…",
             )
+        except crypto.UserError as error:
+            QMessageBox.warning(self.mw, "Cannot save project", str(error))
         except (ValueError, OSError):
             QMessageBox.warning(
                 self.mw,
@@ -334,28 +385,37 @@ class Controller(QObject):
 
         QTimer.singleShot(0, self, deferred)
 
-    def credential(self, record):
+    def credential(self, record, method=""):
+        """Ask for one credential; method tells identical prompts apart."""
         if record["kind"] == "password":
-            return crypto.Password(password(self.mw, "Unlock encrypted project"))
+            return crypto.Password(
+                password(self.mw, "Unlock encrypted project", method=method)
+            )
         if record["kind"] == "key-file":
             path = select_file(
-                self.mw, "Select encryption key file", "Key files (*);;All files (*)"
+                self.mw,
+                "Select encryption key file" + method,
+                "Key files (*);;All files (*)",
             )
             return crypto.KeyFile(crypto.read_bounded(path, 32))
         if record["kind"] == "public-key":
             path = select_file(
                 self.mw,
-                "Select PEM private key",
+                "Select PEM private key" + method,
                 "PEM files (*.pem *.key);;All files (*)",
             )
-            phrase = password(self.mw, "Private-key passphrase", allow_empty=True)
+            phrase = password(
+                self.mw, "Private-key passphrase" + method, allow_empty=True
+            )
             return crypto.PrivateKey(
                 serialization.load_pem_private_key(
                     crypto.read_bounded(path, crypto.MAX_HEADER),
                     phrase.encode("utf-8") if phrase else None,
                 )
             )
-        pin = password(self.mw, "YubiKey PIV PIN — touch the key when requested")
+        pin = password(
+            self.mw, "YubiKey PIV PIN — touch the key when requested" + method
+        )
         return YubiKeyCredential(pin)
 
     def open(self, path):
@@ -387,13 +447,19 @@ class Controller(QObject):
                 if not ok:
                     return
                 indexes = [labels.index(selected)]
-            credentials = {index: self.credential(records[index]) for index in indexes}
+            credentials = {
+                index: self.credential(
+                    records[index],
+                    f" (method {index + 1} of {len(records)})"
+                    if len(records) > 1
+                    else "",
+                )
+                for index in indexes
+            }
 
             def operation():
-                raw = crypto.decrypt(blob, credentials)
-                data = json.loads(raw)
-                if not isinstance(data, dict):
-                    raise ValueError("Project must be a JSON object.")
+                data = json.loads(unlock(blob, header, credentials))
+                check_project(data)
                 return data
 
             self.start(

@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import stat
 import struct
 import tempfile
 from pathlib import Path
@@ -20,6 +21,10 @@ MAX_HEADER = 64 * 1024
 MAX_FACTORS = 8
 MAX_FILE = len(MAGIC) + 4 + MAX_HEADER + 12 + MAX_PLAINTEXT + 16
 CONTEXT = b"MoleditPy Encrypted Project Pro v1"
+
+
+class UserError(ValueError):
+    """A fixed message of this plugin, safe to show: no secrets, no library text."""
 
 
 def canonical(value):
@@ -50,13 +55,20 @@ def read_bounded(path, limit):
 
 
 def atomic_write(path, value):
-    target = Path(path).absolute()
+    # Write through a link to the project it names, as the host does.
+    target = Path(os.path.realpath(path))
+    try:
+        mode = stat.S_IMODE(target.stat().st_mode) if os.name == "posix" else None
+    except FileNotFoundError:
+        mode = None
     fd, temporary = tempfile.mkstemp(prefix=".pmeecp-", dir=target.parent)
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(value)
             handle.flush()
             os.fsync(handle.fileno())
+        if mode is not None:
+            os.chmod(temporary, mode)
         os.replace(temporary, target)
     finally:
         if os.path.exists(temporary):
@@ -186,7 +198,7 @@ class PrivateKey:
 
     def unwrap(self, record, aad):
         if record["key_id"] != key_id(self.public):
-            raise ValueError("The selected private key does not match this recipient.")
+            raise UserError("The selected private key does not match this recipient.")
         if record["algorithm"] == "RSA-OAEP-SHA256" and isinstance(
             self.private, rsa.RSAPrivateKey
         ):

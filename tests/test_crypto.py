@@ -1,4 +1,5 @@
 import json
+import os
 import struct
 
 import pytest
@@ -123,6 +124,20 @@ def test_atomic_failure_preserves_existing_file(tmp_path, monkeypatch):
         c.atomic_write(path, b"new encrypted file")
     assert path.read_bytes() == b"previous"
     assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes and links")
+def test_replacing_a_file_keeps_its_mode_and_the_link_to_it(tmp_path):
+    target = tmp_path / "shared.pmeecp"
+    target.write_bytes(b"previous")
+    target.chmod(0o664)
+    link = tmp_path / "link.pmeecp"
+    link.symlink_to(target)
+    c.atomic_write(link, b"new")
+    assert link.is_symlink() and target.read_bytes() == b"new"
+    assert target.stat().st_mode & 0o777 == 0o664
+    c.atomic_write(tmp_path / "fresh.pmeecp", b"new")
+    assert (tmp_path / "fresh.pmeecp").stat().st_mode & 0o777 == 0o600
 
 
 def test_size_and_factor_limits(monkeypatch):
