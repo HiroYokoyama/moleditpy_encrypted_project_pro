@@ -36,6 +36,7 @@ def test_distribution_is_folder_plugin_and_notices_only(tmp_path):
                 "__init__.py",
                 "crypto.py",
                 "hardware.py",
+                "plain_save.py",
                 "gui.py",
                 "README.md",
                 "LICENSE",

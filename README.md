@@ -109,7 +109,8 @@ is created. Authentication failure never passes data to the host.
 An opened project retains the `.pmeecp` filename as its current path and starts
 with the modified flag off. Ordinary
 Save opens the host's Save As dialog and writes `.pmeprj`, rather than overwriting
-the encrypted file. Use the encrypted Export action to save encrypted again;
+the encrypted file. Until such a plain file has been written, the plugin asks
+first, with Cancel as the default. Use the encrypted Export action to save encrypted again;
 ordinary application saves remain ordinary, unencrypted saves. Saving an
 encrypted export does not clear the host's unsaved-document flag.
 

@@ -1,6 +1,7 @@
 """Qt dialogs and explicit encrypted import/export. No plaintext temporary files."""
 
 import json
+import logging
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
@@ -25,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import crypto
+from .plain_save import PlainSaveGuard
 from .hardware import YubiKeyCredential, YubiKeyRecipient
 
 FILTER = "Encrypted Project Pro (*.pmeecp)"
@@ -243,6 +245,7 @@ class Controller(QObject):
         self.mw = context.get_main_window()
         super().__init__(self.mw)
         self.task = None
+        self.guard = PlainSaveGuard(self.mw)
         QApplication.instance().aboutToQuit.connect(self.wait_for_task)
 
     def wait_for_task(self):
@@ -365,6 +368,20 @@ class Controller(QObject):
         finally:
             dialog.factors.clear()
             dialog.deleteLater()
+
+    def on_document_reset(self):
+        self.guard.release()
+        # MCP Server resets, loads the same content again and puts the path back.
+        QTimer.singleShot(0, self, self.guard_encrypted_document)
+
+    def guard_encrypted_document(self):
+        """Ask before plain saves while a decrypted project is open."""
+        path = str(self.mw.init_manager.current_file_path or "")
+        if path.lower().endswith(".pmeecp") and not self.guard.install():
+            logging.warning(
+                "Encrypted Project Pro: this MoleditPy does not let the plugin ask "
+                "before a decrypted project is saved without encryption"
+            )
 
     def on_drop(self, path):
         if Path(path).suffix.lower() != ".pmeecp":
@@ -506,6 +523,7 @@ class Controller(QObject):
             self.mw.init_manager.current_file_path = str(Path(path).absolute())
             self.mw.state_manager.has_unsaved_changes = False
             self.mw.state_manager.update_window_title()
+            self.guard_encrypted_document()
             self.context.refresh_ui()
             QTimer.singleShot(0, self.context.fit_2d_view)
             self.context.show_status_message(
